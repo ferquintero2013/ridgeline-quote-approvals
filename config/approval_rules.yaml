@@ -1,0 +1,60 @@
+# Ridgeline quote approval rules (data/approval_rules.md, encoded as configuration).
+#
+# The service re-reads this file whenever it changes (no restart, no code release).
+# An invalid edit is rejected and the last good rules stay in force.
+# Every routed quote records the `version` that routed it.
+#
+# Who holds each role, their region, backups and out-of-office dates come from the
+# nightly reporting export (approvers.csv), so changing people needs no edit here.
+
+version: "2026-10-01"
+
+# Lines that must go to a specialist before routing (policy rules 8 and 10).
+flags:
+  low_confidence_threshold: 0.85 # extraction_confidence strictly below this is flagged
+  stock_max_age_hours: 24 # stock reading older than this is flagged
+  export_max_age_hours: 36 # reporting export older than this is flagged
+
+# Policy rule 11.
+duplicates:
+  window_hours: 24
+
+# Stock API reliability (see app/stock_client.py).
+stock_api:
+  timeout_seconds: 2
+  max_attempts: 4
+  backoff_base_seconds: 0.5
+  backoff_max_seconds: 4
+  max_total_wait_seconds: 10
+
+# The role that reviews every quote first and gives the final release (policy rule 1).
+specialist_role: quote_specialist
+
+# A backup is only used if they have at least the required authority, so a quote is
+# never routed down to someone less senior.
+authority_rank:
+  quote_specialist: 1
+  regional_manager: 2
+  sales_operations_director: 3
+  vp_sales: 4
+
+# Who must approve after specialist review. Evaluated top to bottom; first match wins.
+# Conditions in `when_any` are OR-ed. Supported conditions:
+#   effective_discount_pct_over, effective_discount_pct_at_least,
+#   net_total_over, net_total_at_least
+# The last tier must have no conditions (catch-all).
+approval_tiers:
+  - name: vp_sales
+    approver_role: vp_sales
+    when_any:
+      - effective_discount_pct_over: 25
+
+  - name: regional_manager
+    approver_role: regional_manager
+    match_customer_region: true
+    when_any:
+      - effective_discount_pct_over: 15
+      - net_total_at_least: 25000
+
+  - name: specialist_only
+    approver_role: null
